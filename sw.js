@@ -5,7 +5,7 @@
    qui laissait l'application vide.
    Corollaire : CACHE doit être incrémenté à chaque déploiement, sans quoi
    plus rien ne se met à jour. */
-const CACHE = 'daily-quest-v13';
+const CACHE = 'daily-quest-v14';
 
 const FICHIERS = [
   './',
@@ -47,5 +47,51 @@ self.addEventListener('fetch', (evt) => {
       cache.match(evt.request, { ignoreSearch: true })
         .then((reponse) => reponse || fetch(evt.request))
     )
+  );
+});
+
+/* ─────────── Rappels push ───────────
+   Le message arrive au format « Declarative Web Push » : Safari sait
+   l'afficher seul, mais Chrome et les versions plus anciennes passent par
+   ici. On lit donc le même objet que celui qu'iOS interprète. */
+
+self.addEventListener('push', (evt) => {
+  let notif = {};
+  try {
+    const recu = evt.data ? evt.data.json() : {};
+    notif = recu.notification || recu;
+  } catch (e) {
+    // Un push sans contenu lisible reste un rappel : mieux vaut un texte
+    // générique qu'une notification vide imposée par le navigateur.
+  }
+
+  const titre = notif.title || 'Daily Quest';
+  const options = {
+    body: notif.body || 'Pense à remplir ta journée.',
+    icon: './icons/icon-192.png',
+    badge: './icons/icon-192.png',
+    tag: notif.tag || 'daily-quest',
+    lang: 'fr',
+    renotify: true,
+    data: { url: notif.navigate || './' }
+  };
+
+  evt.waitUntil(self.registration.showNotification(titre, options));
+});
+
+self.addEventListener('notificationclick', (evt) => {
+  evt.notification.close();
+  const cible = (evt.notification.data && evt.notification.data.url) || './';
+
+  // Si l'app est déjà ouverte, on la ramène au premier plan plutôt que
+  // d'en ouvrir une seconde fenêtre.
+  evt.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((fenetres) => {
+        for (const f of fenetres) {
+          if (f.url.indexOf(self.registration.scope) === 0 && 'focus' in f) return f.focus();
+        }
+        return self.clients.openWindow(cible);
+      })
   );
 });

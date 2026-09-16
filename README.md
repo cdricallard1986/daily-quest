@@ -165,6 +165,7 @@ Dans **Réglages ⚙** :
 - **Gérer mes habitudes** → ajout, renommage, ordre (glisser-déposer), archivage, suppression ;
 - **Apparence** → `Auto` (suit le réglage du téléphone), `Clair` ou `Sombre` ;
 - **Objectif** → pourcentage requis pour qu'une journée compte dans la série 🔥 ;
+- **Rappels** → deux notifications par jour, envoyées par l'app (voir plus bas) ;
 - **Exporter une sauvegarde** → fichier `daily-quest-AAAA-MM-JJ.json` ;
 - **Importer une sauvegarde** → restaure l'ensemble (habitudes + historique) ;
 - **Tout réinitialiser** → efface l'historique complet, les habitudes personnalisées
@@ -172,6 +173,63 @@ Dans **Réglages ⚙** :
   déjà exportés. Irréversible.
 
 Le même export permet de passer d'un appareil à l'autre.
+
+---
+
+## Rappels par notification
+
+Deux notifications par jour — une le matin pour lancer la journée, une le soir pour
+la lecture — envoyées par l'app elle-même, sans raccourci iOS.
+
+### Ce qu'il faut savoir
+
+Le Web Push **n'a pas de minuterie côté téléphone** : aucune API du web ne permet de
+programmer une notification locale pour 8 h. Un serveur doit donc pousser le message à
+l'heure dite. Il y en a un, minuscule, dans le projet Supabase `cadence`.
+
+**Ce qui sort du téléphone se limite à trois choses** : l'identité de l'abonnement
+fournie par Apple, le fuseau horaire, et les deux heures voulues. Aucune habitude,
+aucune réponse, aucun score. La base ne sait pas ce que tu coches — elle sait seulement
+qu'un appareil veut être rappelé à 8 h et à 22 h.
+
+### Activation
+
+Dans **Réglages ⚙ → Rappels**. Trois conditions, et l'app dit laquelle manque :
+
+1. l'app doit être **installée sur l'écran d'accueil** — iOS interdit les notifications
+   depuis un simple onglet Safari ;
+2. l'autorisation doit être accordée (iOS la demande au premier appui) ;
+3. les heures se règlent ensuite, et **Envoyer un rappel de test** vérifie la chaîne
+   complète en quelques secondes plutôt que d'attendre le lendemain matin.
+
+### Le mécanisme
+
+```
+pg_cron (toutes les heures)
+   └─ Edge Function dq-rappels
+        ├─ lit la clé privée VAPID dans le Vault
+        ├─ garde les abonnements dont l'heure locale tombe juste
+        └─ pousse un message chiffré (aes128gcm) vers Apple
+              └─ iOS affiche la notification
+```
+
+| Pièce | Rôle |
+|---|---|
+| `daily_quest.abonnements` | un appareil, son fuseau, ses deux heures. Schéma non exposé à l'API. |
+| `dq-abonnement` | enregistre ou retire un appareil. |
+| `dq-rappels` | compose le texte et envoie ; appelée chaque heure. |
+| Vault `DQ_VAPID_PRIVEE` | la clé privée de signature, qui ne quitte jamais le serveur. |
+
+Le message part au format **Declarative Web Push** : Safari l'affiche sans réveiller le
+service worker, ce qui évite qu'iOS finisse par révoquer l'abonnement — et le service
+worker sait lire le même objet pour les navigateurs qui n'ont pas ce format.
+
+Le texte est tiré d'une liste de sept formulations par moment, choisie d'après la date :
+un rappel qui répète mot pour mot la même phrase cesse d'être lu au bout d'une semaine.
+
+Un abonnement dont le service de push répond 404 ou 410 est retiré ; cinq échecs de
+suite le désactivent. Un envoi déjà fait dans la journée n'est jamais répété, même si le
+planificateur se déclenche deux fois.
 
 ---
 

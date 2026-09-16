@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app="2026.09.06-13">
+<html lang="fr" data-app="2026.09.16-14">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -227,6 +227,24 @@ setTimeout(function () {
         <output id="out-objectif">80 %</output>
       </div>
     </label>
+
+    <h3 class="titre-section">Rappels</h3>
+    <p class="aide" id="rappels-etat">Vérification…</p>
+    <div class="cachee" id="rappels-reglages">
+      <div class="ligne-champs">
+        <label class="champ">
+          <span>Le matin</span>
+          <select id="ch-rappel-matin"></select>
+        </label>
+        <label class="champ">
+          <span>Le soir</span>
+          <select id="ch-rappel-soir"></select>
+        </label>
+      </div>
+      <button class="btn-secondaire pleine-largeur" id="btn-rappel-test" type="button">Envoyer un rappel de test</button>
+    </div>
+    <button class="btn-primaire pleine-largeur cachee" id="btn-rappels-activer" type="button">Activer les rappels</button>
+    <button class="btn-secondaire pleine-largeur cachee" id="btn-rappels-couper" type="button">Couper les rappels</button>
 
     <h3 class="titre-section">Données</h3>
     <p class="aide">Tout est stocké sur cet appareil. Exporte régulièrement pour ne rien perdre.</p>

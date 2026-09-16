@@ -10,9 +10,19 @@
   /* Affichée dans les réglages : permet de vérifier d'un coup d'œil quelle
      version tourne réellement sur l'appareil. À incrémenter à chaque
      déploiement, en même temps que CACHE dans sw.js. */
-  const VERSION = '2026.09.06-13';
+  const VERSION = '2026.09.16-14';
 
   const CLE_STOCKAGE = 'dq.v1';
+
+  /* Rappels push. La clé publique VAPID et la clé « anon » sont publiques par
+     construction ; la clé privée, elle, ne quitte jamais le serveur. Ce qui
+     est enregistré là-bas se limite à l'identité de l'abonnement et aux deux
+     heures voulues — aucune donnée d'habitude ne sort du téléphone. */
+  const PUSH = {
+    base: 'https://qiwjelrstpuedsyeuhet.supabase.co/functions/v1/',
+    anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFpd2plbHJzdHB1ZWRzeWV1aGV0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc1MTYzOTcsImV4cCI6MjEwMzA5MjM5N30.thuqp_8I0iHwZBKXQL5MDIjZGRi-S_cuigWjQ-MFWqI',
+    vapid: 'BEdaNYywaeSDEtwZM25-FUxaVpQjuiN5X7REjhaJgpG7-o89-izQq-aJThhysbN3mOjmgfCdzCGircVEzauFg2Y'
+  };
   /* v2 : abandon des quantités, chaque point se répond par oui ou par non. */
   const VERSION_DONNEES = 2;
   const CLE_BROUILLON = 'dq.brouillon';
@@ -180,7 +190,7 @@
         archivee: false
       }, h)),
       jours: {},
-      reglages: { objectif: 80, theme: 'auto' }
+      reglages: { objectif: 80, theme: 'auto', rappels: { matin: 8, soir: 22 } }
     };
   }
 
@@ -192,6 +202,7 @@
       if (!donnees || !Array.isArray(donnees.habitudes)) return etatParDefaut();
       donnees.jours = donnees.jours || {};
       donnees.reglages = Object.assign({ objectif: 80, theme: 'auto' }, donnees.reglages);
+      donnees.reglages.rappels = Object.assign({ matin: 8, soir: 22 }, donnees.reglages.rappels);
       return migrer(donnees);
     } catch (e) {
       console.error('Lecture du stockage impossible', e);
@@ -1869,6 +1880,195 @@
     try { localStorage.setItem(CLE_BROUILLON, JSON.stringify(donnees)); } catch (e) { /* ignoré */ }
   }
 
+  /* ─────────────── Rappels push ─────────────── */
+
+  /** Le navigateur sait-il seulement recevoir un push ? */
+  function pushDisponible() {
+    return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  }
+
+  /** L'app tourne-t-elle depuis l'écran d'accueil ? iOS l'exige. */
+  function installee() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      navigator.standalone === true;
+  }
+
+  function surIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  /** Clé VAPID en octets, forme attendue par pushManager.subscribe. */
+  function cleApplication(base64) {
+    const comble = '='.repeat((4 - base64.length % 4) % 4);
+    const brut = atob((base64 + comble).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(brut, (c) => c.charCodeAt(0));
+  }
+
+  function cleEnBase64(buffer) {
+    return btoa(String.fromCharCode.apply(null, new Uint8Array(buffer)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  async function appelerPush(fonction, corps) {
+    const reponse = await fetch(PUSH.base + fonction, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + PUSH.anon,
+        'apikey': PUSH.anon
+      },
+      body: JSON.stringify(corps)
+    });
+    let donnees = {};
+    try { donnees = await reponse.json(); } catch (e) { /* réponse vide */ }
+    if (!reponse.ok) throw new Error(donnees.erreur || ('erreur ' + reponse.status));
+    return donnees;
+  }
+
+  async function abonnementCourant() {
+    if (!pushDisponible()) return null;
+    const enregistrement = await navigator.serviceWorker.getRegistration();
+    if (!enregistrement) return null;
+    return enregistrement.pushManager.getSubscription();
+  }
+
+  /** Envoie au serveur l'abonnement et les deux heures voulues. */
+  async function publierAbonnement(abonnement) {
+    const cles = abonnement.toJSON().keys || {};
+    await appelerPush('dq-abonnement', {
+      endpoint: abonnement.endpoint,
+      p256dh: cles.p256dh || cleEnBase64(abonnement.getKey('p256dh')),
+      auth: cles.auth || cleEnBase64(abonnement.getKey('auth')),
+      fuseau: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris',
+      matin: etat.reglages.rappels.matin,
+      soir: etat.reglages.rappels.soir
+    });
+  }
+
+  async function activerRappels() {
+    const bouton = $('#btn-rappels-activer');
+    bouton.disabled = true;
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        toast('Notifications refusées', 'erreur');
+        return;
+      }
+      const enregistrement = await navigator.serviceWorker.ready;
+      const abonnement = await enregistrement.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: cleApplication(PUSH.vapid)
+      });
+      await publierAbonnement(abonnement);
+      toast('Rappels activés', 'succes');
+    } catch (e) {
+      console.error('activation impossible', e);
+      toast("Activation impossible : " + e.message, 'erreur');
+    } finally {
+      bouton.disabled = false;
+      majRappelsUI();
+    }
+  }
+
+  async function couperRappels() {
+    try {
+      const abonnement = await abonnementCourant();
+      if (abonnement) {
+        // On prévient le serveur avant de rompre : sans l'endpoint, il ne
+        // saurait plus quelle ligne retirer.
+        await appelerPush('dq-abonnement', { endpoint: abonnement.endpoint, action: 'desinscrire' })
+          .catch((e) => console.error('désinscription côté serveur', e));
+        await abonnement.unsubscribe();
+      }
+      toast('Rappels coupés', 'succes');
+    } catch (e) {
+      console.error('coupure impossible', e);
+      toast('Coupure impossible', 'erreur');
+    }
+    majRappelsUI();
+  }
+
+  /** Les heures changent : on republie, l'abonnement restant le même. */
+  async function majHeuresRappels() {
+    etat.reglages.rappels.matin = Number($('#ch-rappel-matin').value);
+    etat.reglages.rappels.soir = Number($('#ch-rappel-soir').value);
+    sauver();
+    const abonnement = await abonnementCourant();
+    if (!abonnement) return;
+    try {
+      await publierAbonnement(abonnement);
+      toast('Horaires enregistrés', 'succes');
+    } catch (e) {
+      toast('Horaires non enregistrés', 'erreur');
+    }
+  }
+
+  async function testerRappel() {
+    const bouton = $('#btn-rappel-test');
+    bouton.disabled = true;
+    try {
+      const abonnement = await abonnementCourant();
+      if (!abonnement) throw new Error('aucun abonnement');
+      await appelerPush('dq-rappels', { test: true, endpoint: abonnement.endpoint });
+      toast('Envoyé — il arrive dans quelques secondes', 'succes');
+    } catch (e) {
+      toast('Test impossible : ' + e.message, 'erreur');
+    } finally {
+      bouton.disabled = false;
+    }
+  }
+
+  function remplirHeures(select, valeur) {
+    select.innerHTML = '';
+    for (let h = 0; h < 24; h++) {
+      const o = document.createElement('option');
+      o.value = String(h);
+      o.textContent = (h < 10 ? '0' + h : h) + ' h';
+      select.appendChild(o);
+    }
+    select.value = String(valeur);
+  }
+
+  /**
+   * Met l'écran des réglages en accord avec l'état réel du navigateur.
+   * Chaque impossibilité a sa propre explication : « ça ne marche pas » sans
+   * dire pourquoi est la pire des réponses ici.
+   */
+  async function majRappelsUI() {
+    const etatTexte = $('#rappels-etat');
+    const bloc = $('#rappels-reglages');
+    const activer = $('#btn-rappels-activer');
+    const couper = $('#btn-rappels-couper');
+    bloc.classList.add('cachee');
+    activer.classList.add('cachee');
+    couper.classList.add('cachee');
+
+    if (!pushDisponible()) {
+      etatTexte.textContent = surIOS() && !installee()
+        ? "Ajoute d'abord l'app à ton écran d'accueil (Partager → Sur l'écran d'accueil) : iOS ne permet les notifications que depuis là."
+        : "Ce navigateur ne sait pas recevoir de notifications.";
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      etatTexte.textContent = 'Notifications bloquées pour cette app. Réglages iOS → Notifications → Daily Quest pour les réautoriser.';
+      return;
+    }
+
+    const abonnement = await abonnementCourant();
+    if (!abonnement) {
+      etatTexte.textContent = 'Deux rappels par jour, envoyés par l\u2019app. Rien de ce que tu coches ne quitte ce téléphone.';
+      activer.classList.remove('cachee');
+      return;
+    }
+
+    etatTexte.textContent = 'Rappels actifs sur ce téléphone.';
+    remplirHeures($('#ch-rappel-matin'), etat.reglages.rappels.matin);
+    remplirHeures($('#ch-rappel-soir'), etat.reglages.rappels.soir);
+    bloc.classList.remove('cachee');
+    couper.classList.remove('cachee');
+  }
+
   /* ─────────────── Réglages / sauvegardes ─────────────── */
 
   function majThemeUI() {
@@ -1883,6 +2083,7 @@
 
   function ouvrirReglages() {
     majThemeUI();
+    majRappelsUI();
     $('#ch-objectif').value = etat.reglages.objectif;
     $('#out-objectif').textContent = etat.reglages.objectif + ' %';
     const cles = Object.keys(etat.jours).sort();
@@ -2029,6 +2230,13 @@
       sauver();
       rendreJour();
     });
+    // Rappels
+    $('#btn-rappels-activer').addEventListener('click', activerRappels);
+    $('#btn-rappels-couper').addEventListener('click', couperRappels);
+    $('#btn-rappel-test').addEventListener('click', testerRappel);
+    $('#ch-rappel-matin').addEventListener('change', majHeuresRappels);
+    $('#ch-rappel-soir').addEventListener('change', majHeuresRappels);
+
     $('#btn-export').addEventListener('click', exporter);
     $('#btn-import').addEventListener('click', () => $('#fichier-import').click());
     $('#fichier-import').addEventListener('change', (e) => {

@@ -162,7 +162,7 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
-input[type="text"], input[type="number"] {
+input[type="text"], input[type="number"], select {
   font: inherit;
   color: var(--texte);
   background: var(--fond-2);
@@ -172,7 +172,20 @@ input[type="text"], input[type="number"] {
   width: 100%;
   outline: none;
 }
-input:focus { border-color: var(--or); }
+/* Sans cette remise à zéro, Safari impose son propre fond clair au menu
+   déroulant, illisible en thème sombre. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+input:focus, select:focus { border-color: var(--or); }
 input.erreur { border-color: var(--rouge); }
 
 /* ─────────── En-tête ─────────── */
@@ -815,6 +828,8 @@ main { padding: 10px 12px; max-width: 720px; margin: 0 auto; }
 
 .champ { display: block; margin-bottom: 14px; }
 .champ > span { display: block; font-size: 12.5px; color: var(--texte-doux); margin-bottom: 6px; }
+.ligne-champs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.ligne-champs .champ { margin-bottom: 0; }
 .ligne-slider { display: flex; align-items: center; gap: 12px; }
 .ligne-slider input[type="range"] { flex: 1; accent-color: var(--or-texte); }
 .ligne-slider output { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 48px; text-align: right; }
